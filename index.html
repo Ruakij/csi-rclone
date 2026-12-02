@@ -5,49 +5,50 @@
 <title>csi-rclone Helm repository</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 46rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.6; }
-  pre { background: #f4f4f4; padding: 1rem; overflow-x: auto; border-radius: 6px; }
+  :root { color-scheme: light dark; --bg: #fff; --fg: #1f2328; --code-bg: #f4f4f4; --line: #ddd; --link: #0969da; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0d1117; --fg: #e6edf3; --code-bg: #161b22; --line: #30363d; --link: #58a6ff; }
+  }
+  body { background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; max-width: 46rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.6; }
+  a { color: var(--link); }
+  h1 { margin: 0 0 1rem; }
+  h1 img { display: block; height: 4rem; width: auto; }
+  pre { background: var(--code-bg); padding: 1rem; overflow-x: auto; border-radius: 6px; }
   code { font-family: ui-monospace, monospace; }
   table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: .35rem .75rem .35rem 0; border-bottom: 1px solid #ddd; }
+  td code { overflow-wrap: anywhere; }
+  th, td { text-align: left; padding: .35rem .75rem .35rem 0; border-bottom: 1px solid var(--line); }
 </style>
 </head>
 <body>
 <h1>csi-rclone</h1>
-<p>Helm chart repository for
-<a href="https://github.com/Ruakij/csi-rclone">csi-rclone</a>, an rclone mount CSI driver for Kubernetes
-whose mounts survive driver restarts.</p>
+<p>Helm chart repository for <a href="https://github.com/Ruakij/csi-rclone">csi-rclone</a>. CSI driver mounting rclone remotes as Kubernetes volumes. Its mounts survive driver restarts.</p>
 
 <pre><code>helm repo add csi-rclone https://ruakij.github.io/csi-rclone
 helm repo update
-helm install csi-rclone csi-rclone/csi-rclone -n csi-rclone --create-namespace</code></pre>
+helm install csi-rclone csi-rclone/csi-rclone --namespace csi-rclone --create-namespace</code></pre>
 
 <p>Charts are also published as OCI artifacts at
 <code>oci://ghcr.io/ruakij/charts/csi-rclone</code>, which is where prereleases go.
 The index here lists stable releases only.</p>
 
 <h2>Releases</h2>
-<p id="releases">See <a href="https://github.com/Ruakij/csi-rclone/releases">GitHub releases</a>.</p>
+<table>
+<tr><th>Chart</th><th>Image</th><th>Released</th></tr>
+<tr><td><a href="https://github.com/Ruakij/csi-rclone/releases/tag/v4.3.2">4.3.2</a></td><td><code>ghcr.io/ruakij/csi-rclone:4.3.2</code></td><td>2026-11-24</td></tr>
+<tr><td><a href="https://github.com/Ruakij/csi-rclone/releases/tag/v4.3.1">4.3.1</a></td><td><code>ghcr.io/ruakij/csi-rclone:4.3.1</code></td><td>2026-11-12</td></tr>
+<tr><td><a href="https://github.com/Ruakij/csi-rclone/releases/tag/v4.3.0">4.3.0</a></td><td><code>ghcr.io/ruakij/csi-rclone:4.3.0</code></td><td>2026-11-07</td></tr>
+<tr><td><a href="https://github.com/Ruakij/csi-rclone/releases/tag/v4.2.4">4.2.4</a></td><td><code>ghcr.io/ruakij/csi-rclone:4.2.4</code></td><td>2026-11-07</td></tr>
+<tr><td><a href="https://github.com/Ruakij/csi-rclone/releases/tag/v4.2.3">4.2.3</a></td><td><code>ghcr.io/ruakij/csi-rclone:4.2.3</code></td><td>2026-10-28</td></tr>
+<tr><td><a href="https://github.com/Ruakij/csi-rclone/releases/tag/v4.2.2">4.2.2</a></td><td><code>ghcr.io/ruakij/csi-rclone:4.2.2</code></td><td>2026-10-20</td></tr>
+<tr><td><a href="https://github.com/Ruakij/csi-rclone/releases/tag/v4.2.1">4.2.1</a></td><td><code>ghcr.io/ruakij/csi-rclone:4.2.1</code></td><td>2026-10-12</td></tr>
+<tr><td><a href="https://github.com/Ruakij/csi-rclone/releases/tag/v4.2.0">4.2.0</a></td><td><code>ghcr.io/ruakij/csi-rclone:4.2.0</code></td><td>2026-10-11</td></tr>
+<tr><td><a href="https://github.com/Ruakij/csi-rclone/releases/tag/v4.1.1">4.1.1</a></td><td><code>ghcr.io/ruakij/csi-rclone:4.1.1</code></td><td>2026-10-09</td></tr>
+<tr><td><a href="https://github.com/Ruakij/csi-rclone/releases/tag/v4.1.0">4.1.0</a></td><td><code>ghcr.io/ruakij/csi-rclone:4.1.0</code></td><td>2026-09-24</td></tr>
+<tr><td><a href="https://github.com/Ruakij/csi-rclone/releases/tag/v4.0.0">4.0.0</a></td><td><code>ghcr.io/ruakij/csi-rclone:4.0.0</code></td><td>2026-09-24</td></tr>
+</table>
 
-<p>See the <a href="https://github.com/Ruakij/csi-rclone#readme">README</a> for
-configuration, the rclone option allow-list and the mount lifetime.</p>
-<script>
-// Reads the chart index served next to this page, so the list follows each release.
-fetch("index.yaml").then(r => r.text()).then(text => {
-  const field = (entry, name) => (entry.match(new RegExp("\\n    " + name + ": \"?([^\"\\n]*)")) || [])[1] || "";
-  const rows = text.split(/\n  - /).slice(1).map(entry => {
-    entry = "\n    " + entry;
-    const version = field(entry, "version");
-    const tag = "v" + version;
-    return `<tr><td><a href="https://github.com/Ruakij/csi-rclone/releases/tag/${tag}">${version}</a></td>` +
-      `<td><code>ghcr.io/ruakij/csi-rclone:${field(entry, "appVersion")}</code></td>` +
-      `<td>${field(entry, "created").slice(0, 10)}</td></tr>`;
-  });
-  if (rows.length) {
-    document.getElementById("releases").outerHTML =
-      "<table><tr><th>Chart</th><th>Image</th><th>Released</th></tr>" + rows.join("") + "</table>";
-  }
-});
-</script>
+<p>See the <a href="https://github.com/Ruakij/csi-rclone#readme">README</a> for configuration, the rclone option allow-list
+and the mount lifetime.</p>
 </body>
 </html>
