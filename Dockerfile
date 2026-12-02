@@ -16,6 +16,11 @@ FROM rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 RUN apk add --no-cache ca-certificates fuse3 tini
 
+# The AppArmor profile of Ubuntu 26.04 hosts attaches to /usr/bin/fusermount3 and denies
+# FUSE mounts below the kubelet directories, also for the binary inside a container.
+# rclone finds fusermount3 through PATH, where /usr/local/bin precedes /usr/bin.
+RUN mv /usr/bin/fusermount3 /usr/local/bin/fusermount3
+
 COPY --from=rclone /usr/local/bin/rclone /usr/bin/rclone
 COPY --from=build /out/csi-rclone-plugin /bin/csi-rclone-plugin
 
