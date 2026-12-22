@@ -240,13 +240,14 @@ The values that matter; [values.yaml](charts/csi-rclone/values.yaml) has the res
 | `unrestrictedRcloneOptions` | `false`            | Allows every rclone option and backend, see [Security](#security).                                                   |
 | `ephemeralVolumes`          | `true`             | Allow inline CSI volumes. Immutable in the CSIDriver: changing it needs the CSIDriver deleted first.                 |
 | `reuseMounts`               | `true`             | Share one rclone mount between ephemeral volumes with exactly the same rclone arguments.                             |
+| `dirtyCacheMaxAge`          | `0`                | Deletes a kept cache with writes that were not uploaded after this time, e.g. `720h`. `0` never does.                |
 | `storageClass.create`       | `false`            | Create the StorageClass; `storageClass.{name,pathPattern,sharedRemote,reclaimPolicy}` configure it.                  |
 
 `node.resources` sets no limits on purpose: with `in-container`, a limit would OOM-kill
 every mount on the node. The node plugin flags behind these values are
 `--daemon-lifetime`, `--scope-memory-max`, `--scope-tasks-max`, `--allowed-backends`,
-`--allowed-endpoints`, `--unrestricted-rclone-options` and `--reuse-mounts`. rclone logs
-to `/var/lib/csi-rclone/<hash>/rclone.log` on the node.
+`--allowed-endpoints`, `--unrestricted-rclone-options`, `--reuse-mounts` and
+`--dirty-cache-max-age`. rclone logs to `/var/lib/csi-rclone/<hash>/rclone.log` on the node.
 
 ## Mount lifetime
 
@@ -291,8 +292,15 @@ of `configData`, and the whole cache, files that are uploaded or only read inclu
 pending file is enough. The next rclone of the volume uploads the files that rclone had
 closed, not those it had open, see below. That is the same
 PersistentVolume on the same node, or an ephemeral volume with the same `reuseMounts`
-arguments. The directory does not expire: if no such volume returns, it stays until
-removed by hand.
+arguments. The node plugin logs a warning with the directory, the number of pending files
+and their age when it keeps one, and again at each start.
+
+By default the directory does not expire: if no such volume returns, it stays with
+`rclone.conf` until removed by hand. The chart value `dirtyCacheMaxAge`
+(`--dirty-cache-max-age`) deletes it after that time, together with `rclone.conf` and the
+writes that were not uploaded, which are lost. The time counts from the unmount, and each
+attempt to stage the volume again restarts it. The node plugin checks at start and then
+hourly, logs what it deletes, and never deletes the directory of a staged volume.
 
 rclone finishes a close after `close()` has returned. A write closed right before a crash or
 an unstage can therefore still be pending on the node, and is uploaded or set aside when the
@@ -317,7 +325,7 @@ with NUL bytes where rclone had not fetched the data. It may also be nothing but
 of what was read, possibly older than the remote file. Copying it over the remote file can
 destroy that file, so compare the two first and take over only what is known to be a lost
 write. The files keep `/var/lib/csi-rclone/<hash>` like any pending write, for ever unless
-removed by hand.
+removed by hand or deleted with the directory by `dirtyCacheMaxAge`.
 
 While an rclone of a volume still runs, staging it again fails with `Unavailable`, so that
 two never share a cache. With `daemonLifetime` `in-container`, unmounting does not stop
@@ -351,7 +359,9 @@ meanwhile. Probing a mount point times out after 5s.
 - Static PersistentVolumes should set `claimRef`, otherwise a PVC in any namespace can
   bind them and use their credentials.
 - `/var/lib/csi-rclone` on each node holds every mounted volume's rclone config and
-  flags, including credentials, readable only by root.
+  flags, including credentials, readable only by root. A cache kept for writes that were
+  not uploaded keeps its `rclone.conf` there after the volume is gone, see
+  [Dead mounts](#dead-mounts).
 
 ## How it works
 

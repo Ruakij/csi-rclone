@@ -47,6 +47,8 @@ func main() {
 	cmd.Flags().Uint64Var(&rclone.ScopeTasksMax, "scope-tasks-max", 0, "TasksMax of each rclone systemd scope")
 	cmd.Flags().BoolVar(&rclone.ReuseMounts, "reuse-mounts", true,
 		"reuse a running rclone mount for ephemeral volumes whose rclone arguments match it exactly, credentials included")
+	cmd.Flags().DurationVar(&rclone.DirtyCacheMaxAge, "dirty-cache-max-age", 0,
+		"delete the cache of a removed volume with writes that were not uploaded after this time, e.g. 720h, default never")
 	cmd.Flags().BoolVar(&rclone.UnrestrictedOptions, "unrestricted-rclone-options", false,
 		"pass every rclone option and backend through, which gives whoever writes PersistentVolumes or rclone-secret root on the node")
 	cmd.Flags().StringSliceVar(&rclone.AllowedBackends, "allowed-backends", nil, "backends volumes may use, default all supported ones")

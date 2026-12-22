@@ -78,6 +78,9 @@ spec:
             - --allowed-endpoints={{ join "," . }}
             {{- end }}
             - --reuse-mounts={{ .Values.reuseMounts }}
+            {{- with .Values.dirtyCacheMaxAge }}
+            - --dirty-cache-max-age={{ . }}
+            {{- end }}
             {{- if .Values.unrestrictedRcloneOptions }}
             - --unrestricted-rclone-options
             {{- end }}

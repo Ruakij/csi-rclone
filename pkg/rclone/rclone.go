@@ -134,6 +134,9 @@ func loadStates() []volumeState {
 
 // mount starts rclone for a volume at mountPoint.
 func (m *mounts) mount(ctx context.Context, volumeID, mountPoint string, a rcloneArgs) error {
+	// A stage attempt restarts the expiry of a kept cache, also when it fails
+	now := time.Now()
+	_ = os.Chtimes(keptPath(volumeID), now, now)
 	if err := m.checkExited(volumeID); err != nil {
 		return err
 	}
@@ -141,7 +144,6 @@ func (m *mounts) mount(ctx context.Context, volumeID, mountPoint string, a rclon
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-
 	defaultFlags := map[string]string{}
 	defaultFlags["cache-info-age"] = "72h"
 	defaultFlags["cache-chunk-clean-interval"] = "15m"

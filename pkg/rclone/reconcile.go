@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"sync"
 	"syscall"
 	"time"
 
@@ -84,6 +85,12 @@ func (m *mounts) run(ctx context.Context) {
 	if err := m.scopes.FellBack(); err != nil {
 		klog.Warningf("host systemd is unreachable (%v): rclone mounts die with this pod and stay dead until the volumes are staged again, "+
 			"pods using them get ENOTCONN", err)
+	}
+	warnKeptCaches()
+	if DirtyCacheMaxAge > 0 {
+		var expiry sync.WaitGroup
+		defer expiry.Wait()
+		expiry.Go(func() { m.expireKeptPeriodically(ctx) })
 	}
 	m.sup.Run(ctx)
 }

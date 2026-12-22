@@ -22,54 +22,64 @@ const orphanedDir = "orphaned"
 const pathSuffix = ".path"
 
 // removeVolumeDir removes what is left of an unmounted volume. A cache with writes that were
-// not uploaded may hold their only copy, so it is kept, with rclone.conf and without expiry:
-// the next rclone of this volume uploads them.
+// not uploaded stays with rclone.conf, so the next rclone of the volume uploads them.
 func removeVolumeDir(id string) error {
-	if hasPendingWrites(id) {
-		klog.Warningf("volume %s has writes that were not uploaded, keeping %s", id, volumeDir(id))
-		return os.Remove(statePath(id))
+	files, age := pendingWrites(volumeDir(id))
+	if files == 0 {
+		return os.RemoveAll(volumeDir(id))
 	}
-	return os.RemoveAll(volumeDir(id))
+	warnKept(volumeDir(id), files, age)
+	// Without marker the directory never expires, which is the safe way to fail
+	if err := os.WriteFile(keptPath(id), []byte(id), 0600); err != nil {
+		klog.Warningf("%s is not going to expire: %v", volumeDir(id), err)
+		_ = os.Remove(keptPath(id))
+	}
+	return os.Remove(statePath(id))
 }
 
-// hasPendingWrites looks for a file marked dirty, one without readable metadata and one set
-// aside. What cannot be read counts as pending: a killed rclone can leave the metadata of a
-// write cut off.
-func hasPendingWrites(id string) bool {
-	cache := filepath.Join(volumeDir(id), "cache")
-	pending := false
+// pendingWrites counts the files in the cache of the volume directory dir that may hold the
+// only copy of a write, those marked dirty, without readable metadata or set aside, and how
+// long the oldest of them is untouched. What cannot be read counts as pending: a killed
+// rclone can leave the metadata of a write cut off.
+func pendingWrites(dir string) (files int, age time.Duration) {
+	cache := filepath.Join(dir, "cache")
 	_ = filepath.WalkDir(cache, func(path string, entry fs.DirEntry, err error) error {
-		if path == cache && errors.Is(err, fs.ErrNotExist) {
+		if path == cache && errors.Is(err, fs.ErrNotExist) || err == nil && entry.IsDir() {
 			return nil
 		}
-		if err != nil {
-			pending = true
-			return filepath.SkipAll
-		}
-		if entry.IsDir() {
+		if err == nil && !pendingFile(cache, path) {
 			return nil
 		}
-		rel, err := filepath.Rel(cache, path)
-		tree, file, _ := strings.Cut(rel, string(filepath.Separator))
-		switch {
-		case err != nil:
-			pending = true
-		case tree == orphanedDir:
-			pending = !strings.HasSuffix(path, pathSuffix)
-		case tree == "vfsMeta":
-			dirty, err := metaDirty(path)
-			pending = dirty || err != nil
-		case tree == "vfs":
-			// The content of metadata that exists is read in vfsMeta
-			_, err := os.Lstat(filepath.Join(cache, "vfsMeta", file))
-			pending = err != nil
-		}
-		if pending {
-			return filepath.SkipAll
+		files++
+		if entry != nil {
+			if info, err := entry.Info(); err == nil {
+				age = max(age, time.Since(info.ModTime()))
+			}
 		}
 		return nil
 	})
-	return pending
+	return files, age
+}
+
+// pendingFile reports whether path in cache stands for a write that may not be uploaded.
+func pendingFile(cache, path string) bool {
+	rel, err := filepath.Rel(cache, path)
+	if err != nil {
+		return true
+	}
+	tree, file, _ := strings.Cut(rel, string(filepath.Separator))
+	switch tree {
+	case orphanedDir:
+		return !strings.HasSuffix(path, pathSuffix)
+	case "vfsMeta":
+		dirty, err := metaDirty(path)
+		return dirty || err != nil
+	case "vfs":
+		// The content of metadata that exists is read in vfsMeta
+		_, err := os.Lstat(filepath.Join(cache, "vfsMeta", file))
+		return err != nil
+	}
+	return false
 }
 
 // metaDirty reports whether the cached file of the metadata at path is not uploaded yet.

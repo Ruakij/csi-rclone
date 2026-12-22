@@ -61,6 +61,7 @@ kubeletRootDir: /var/lib/kubelet
 daemonLifetime: auto  # auto | systemd | in-container
 scopeMemoryMax: ""  # e.g. 2Gi
 scopeTasksMax: 0
+dirtyCacheMaxAge: 0  # e.g. 720h, 0: a cache with writes that were not uploaded is never deleted
 allowedBackends: []  # empty: all supported backends
 allowedEndpoints: []  # empty: any host
 # Gives whoever writes PersistentVolumes or rclone-secret root on every node.

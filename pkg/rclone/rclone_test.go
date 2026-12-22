@@ -469,6 +469,11 @@ func TestStartSetsAsideUnreadableCache(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("set aside %q, want %q", got, want)
 	}
+	// Six set aside, one dirty, and three metadata without data, which a real rclone removes.
+	// The files beside the set aside ones do not count.
+	if files, _ := pendingWrites(volumeDir("pv")); files != 10 {
+		t.Errorf("%d pending files, want 10", files)
+	}
 	for _, name := range []string{"dirty", "clean"} {
 		if data, err := os.ReadFile(filepath.Join(cache, "vfs/s3", name)); string(data) != name {
 			t.Errorf("%s: %q, %v", name, data, err)
