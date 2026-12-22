@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"google.golang.org/grpc/codes"
@@ -58,9 +59,6 @@ var mountFlags = set(
 
 // Options holding a URL or host that rclone connects to
 var endpointOptions = set("endpoint", "url", "host", "auth", "storage_url", "download_url", "sas_url", "tenant_url")
-
-// wrapperOptions hold another remote, which must not be a local path
-var wrapperOptions = set("remote")
 
 var remoteName = regexp.MustCompile(`^[\w.+@-][\w.+@ -]*$`)
 
@@ -157,7 +155,8 @@ func validateOption(schema backendSchema, option, value string, sections map[str
 	if !schema.options[option] {
 		return fmt.Errorf("option %q is not allowed", option)
 	}
-	if wrapperOptions[option] {
+	// The option of a wrapper backend holds another remote, which must not be a local path
+	if option == "remote" {
 		return validateWrappedRemote(value, sections)
 	}
 	if endpointOptions[option] {
@@ -218,10 +217,8 @@ func validateWrappedRemote(value string, sections map[string]map[string]string) 
 		return fmt.Errorf("remote %q: %w", value, err)
 	}
 	// Wrapping a wrapper allows cycles, which hang the mount
-	for option := range wrapperOptions {
-		if schema.options[option] {
-			return fmt.Errorf("remote %q wraps another wrapping remote", value)
-		}
+	if schema.options["remote"] {
+		return fmt.Errorf("remote %q wraps another wrapping remote", value)
 	}
 	return nil
 }
@@ -273,13 +270,8 @@ func backendOf(backend string) (backendSchema, error) {
 		if backend != name && backend != schema.prefix {
 			continue
 		}
-		if len(AllowedBackends) == 0 {
+		if len(AllowedBackends) == 0 || slices.Contains(AllowedBackends, name) || slices.Contains(AllowedBackends, schema.prefix) {
 			return schema, nil
-		}
-		for _, allowed := range AllowedBackends {
-			if allowed == name || allowed == schema.prefix {
-				return schema, nil
-			}
 		}
 	}
 	return backendSchema{}, fmt.Errorf("backend %q is not allowed", backend)

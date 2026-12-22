@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"syscall"
 	"time"
@@ -131,7 +132,6 @@ func (m *mounts) reconcile(ctx context.Context, volumeID string, first bool) {
 		klog.Errorf("leaving it alone: %v", err)
 		return
 	}
-	changed := false
 	switch s {
 	case fusemount.Live:
 		if first {
@@ -153,20 +153,15 @@ func (m *mounts) reconcile(ctx context.Context, volumeID string, first bool) {
 		return
 	}
 
-	for target := range st.Targets {
-		if s, _ := m.prober.Probe(target); s == fusemount.Gone {
-			delete(st.Targets, target)
-			changed = true
-		}
+	gone := func(path string) bool {
+		s, _ := m.prober.Probe(path)
+		return s == fusemount.Gone
 	}
+	recorded := len(st.Targets) + len(st.Users)
+	maps.DeleteFunc(st.Targets, func(target string, _ bool) bool { return gone(target) })
 	// Kubelet removed them without unstaging or unpublishing, or the plugin
 	// crashed between mounting and recording the first user
-	for user := range st.Users {
-		if s, _ := m.prober.Probe(user); s == fusemount.Gone {
-			delete(st.Users, user)
-			changed = true
-		}
-	}
+	maps.DeleteFunc(st.Users, func(user string, _ struct{}) bool { return gone(user) })
 	if len(st.Users) == 0 {
 		klog.Infof("unmounting volume %s, nothing uses it", volumeID)
 		if err := m.unmount(ctx, volumeID, st.StagingPath); err != nil {
@@ -174,7 +169,7 @@ func (m *mounts) reconcile(ctx context.Context, volumeID string, first bool) {
 		}
 		return
 	}
-	if changed {
+	if len(st.Targets)+len(st.Users) != recorded {
 		if err := saveState(st); err != nil {
 			klog.Errorf("saving state of volume %s: %v", volumeID, err)
 		}

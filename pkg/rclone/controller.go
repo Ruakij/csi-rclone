@@ -49,12 +49,8 @@ const namespacePlaceholder = "${.PVC.namespace}"
 // Anything tenant-controlled before the namespace segment would let PVCs in different namespaces
 // resolve to the same or nested remote paths.
 func validatePathPatternIsolation(pathPattern string) error {
-	i := strings.Index(pathPattern, namespacePlaceholder)
-	prefix, rest := "", ""
-	if i >= 0 {
-		prefix, rest = pathPattern[:i], pathPattern[i+len(namespacePlaceholder):]
-	}
-	if i < 0 || strings.Contains(prefix, "${") || (prefix != "" && !strings.HasSuffix(prefix, "/")) || (rest != "" && !strings.HasPrefix(rest, "/")) {
+	prefix, rest, found := strings.Cut(pathPattern, namespacePlaceholder)
+	if !found || strings.Contains(prefix, "${") || (prefix != "" && !strings.HasSuffix(prefix, "/")) || (rest != "" && !strings.HasPrefix(rest, "/")) {
 		return status.Errorf(codes.InvalidArgument,
 			`pathPattern %q must contain %s as a whole path segment with only fixed text before it; set sharedRemote: "true" to share the remote path between namespaces`,
 			pathPattern, namespacePlaceholder)

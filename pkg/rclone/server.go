@@ -18,7 +18,7 @@ func serve(endpoint string, ids csi.IdentityServer, cs csi.ControllerServer, ns 
 		proto, addr = strings.ToLower(s[0]), s[1]
 	}
 	if proto == "unix" {
-		// unix://plugin/csi.sock is an absolute path in the deployment manifests
+		// unix://plugin/csi.sock means an absolute path as well
 		if !strings.HasPrefix(addr, "/") {
 			addr = "/" + addr
 		}
