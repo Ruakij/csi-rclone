@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -276,5 +277,33 @@ func TestWaitForUploadsReturnsForDeadRclone(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("waitForUploads hangs on a socket nobody listens on")
+	}
+}
+
+// rclone trims section names, so "[ local ]" is the remote local. Mounting it as the
+// on-the-fly backend :local: instead would give the pod a directory of the node.
+func TestMountUsesTheValidatedRemote(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("mounting needs Linux")
+	}
+	for _, tc := range []struct{ remote, configData, want string }{
+		{"local", "[ local ]\ntype = s3\n", "local:/etc"},
+		{"store", "[store]\ntype = s3\n", "store:/etc"},
+		// A section name in a comment is no section
+		{"s3", "# [s3]\n[store]\ntype = s3\n", ":s3:/etc"},
+	} {
+		StateDir = t.TempDir()
+		marker := fakeRclone(t)
+		m := newTestMounts(t)
+		a, err := extractFlags(map[string]string{"remote": tc.remote, "remotePath": "/etc", "configData": tc.configData}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The fake rclone records its arguments and fails the mount
+		mountErr := m.mountRclone(t.Context(), "pv", a, filepath.Join(t.TempDir(), "mnt"))
+		started, err := os.ReadFile(marker)
+		if args := strings.Fields(string(started)); err != nil || len(args) < 2 || args[1] != tc.want {
+			t.Errorf("remote %q with %q started rclone %v (%v), want remote %q", tc.remote, tc.configData, args, mountErr, tc.want)
+		}
 	}
 }

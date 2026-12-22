@@ -131,7 +131,7 @@ func loadStates() []volumeState {
 }
 
 // mount starts rclone for a volume at mountPoint.
-func (m *mounts) mount(ctx context.Context, volumeID string, remote string, remotePath string, mountPoint string, configData string, flags map[string]string, readOnly bool) error {
+func (m *mounts) mount(ctx context.Context, volumeID, mountPoint string, a rcloneArgs) error {
 	dir := volumeDir(volumeID)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -146,11 +146,10 @@ func (m *mounts) mount(ctx context.Context, volumeID string, remote string, remo
 	defaultFlags["allow-non-empty"] = "true"
 	defaultFlags["allow-other"] = "true"
 
-	remoteWithPath := fmt.Sprintf(":%s:%s", remote, remotePath)
-
-	if strings.Contains(configData, "["+remote+"]") {
-		remoteWithPath = fmt.Sprintf("%s:%s", remote, remotePath)
-		klog.V(4).Infof("remote %s found in configData, remoteWithPath set to %s", remote, remoteWithPath)
+	remoteWithPath := fmt.Sprintf(":%s:%s", a.remote, a.remotePath)
+	if a.configRemote {
+		remoteWithPath = fmt.Sprintf("%s:%s", a.remote, a.remotePath)
+		klog.V(4).Infof("remote %s found in configData, remoteWithPath set to %s", a.remote, remoteWithPath)
 	}
 
 	// rclone mount remote:path /path/to/mountpoint [flags]
@@ -167,14 +166,14 @@ func (m *mounts) mount(ctx context.Context, volumeID string, remote string, remo
 	}
 
 	// Command line flags take precedence over the RCLONE_* environment set from flags
-	if readOnly {
+	if a.readOnly {
 		st.Args = append(st.Args, "--read-only")
 	}
 
 	// rclone writes refreshed tokens back into the config, so it stays until NodeUnstageVolume
-	if configData != "" {
+	if a.configData != "" {
 		configFile := filepath.Join(dir, "rclone.conf")
-		if err := os.WriteFile(configFile, []byte(configData), 0600); err != nil {
+		if err := os.WriteFile(configFile, []byte(a.configData), 0600); err != nil {
 			return err
 		}
 		st.Args = append(st.Args, "--config", configFile)
@@ -186,13 +185,13 @@ func (m *mounts) mount(ctx context.Context, volumeID string, remote string, remo
 	// Add default flags
 	for k, v := range defaultFlags {
 		// Exclude overriden flags
-		if _, ok := flags[k]; !ok {
+		if _, ok := a.flags[k]; !ok {
 			st.Env = append(st.Env, fmt.Sprintf("%s=%s", flagToEnvName(k), v))
 		}
 	}
 
 	// Add user supplied flags
-	for k, v := range flags {
+	for k, v := range a.flags {
 		st.Env = append(st.Env, fmt.Sprintf("%s=%s", flagToEnvName(k), v))
 	}
 

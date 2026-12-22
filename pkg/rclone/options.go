@@ -64,45 +64,48 @@ var wrapperOptions = set("remote")
 var remoteName = regexp.MustCompile(`^[\w.+@-][\w.+@ -]*$`)
 
 // validateOptions rejects rclone options that could read or write local files, run
-// commands, reach local sockets or use the node's cloud identity.
-func validateOptions(remote, configData string, flags map[string]string) error {
+// commands, reach local sockets or use the node's cloud identity. It also decides whether
+// remote names a remote of configData or a backend type, and mount() takes that decision
+// over, so that the remote mounted is the one checked.
+func validateOptions(remote, configData string, flags map[string]string) (configRemote bool, err error) {
 	if UnrestrictedOptions {
-		return nil
+		// Nothing is checked, so configData need not be readable by parseConfig
+		return strings.Contains(configData, "["+remote+"]"), nil
 	}
 	sections, err := parseConfig(configData)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for name, section := range sections {
 		schema, err := backendOf(section["type"])
 		if err != nil {
-			return status.Errorf(codes.InvalidArgument, "configData remote [%s]: %v", name, err)
+			return false, status.Errorf(codes.InvalidArgument, "configData remote [%s]: %v", name, err)
 		}
 		for key, value := range section {
 			if key == "type" || key == "description" {
 				continue
 			}
 			if err := validateOption(schema, strings.ReplaceAll(key, "-", "_"), value, sections); err != nil {
-				return status.Errorf(codes.InvalidArgument, "configData remote [%s]: %v", name, err)
+				return false, status.Errorf(codes.InvalidArgument, "configData remote [%s]: %v", name, err)
 			}
 		}
 	}
 
 	if !remoteName.MatchString(remote) {
-		return status.Errorf(codes.InvalidArgument, "invalid remote %q", remote)
+		return false, status.Errorf(codes.InvalidArgument, "invalid remote %q", remote)
 	}
-	if _, ok := sections[remote]; !ok {
+	if _, configRemote = sections[remote]; !configRemote {
 		if _, err := backendOf(remote); err != nil {
-			return status.Errorf(codes.InvalidArgument, "remote %q: %v", remote, err)
+			return false, status.Errorf(codes.InvalidArgument, "remote %q: %v", remote, err)
 		}
 	}
 
 	for key, value := range flags {
 		if err := validateFlag(key, value, sections); err != nil {
-			return status.Error(codes.InvalidArgument, err.Error())
+			return false, status.Error(codes.InvalidArgument, err.Error())
 		}
 	}
-	return nil
+	return configRemote, nil
 }
 
 func validateFlag(key, value string, sections map[string]map[string]string) error {
@@ -227,7 +230,13 @@ func parseConfig(configData string) (map[string]map[string]string, error) {
 			if !ok || current == nil {
 				return nil, status.Errorf(codes.InvalidArgument, "configData line %d: expected [remote] or key = value", n)
 			}
-			current[strings.ToLower(strings.TrimSpace(key))] = strings.TrimSpace(value)
+			key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+			// rclone unquotes values and expands %(key)s, so it would read something else than
+			// what is validated
+			if strings.HasPrefix(value, "`") || strings.HasPrefix(value, `"""`) || strings.Contains(value, "%(") {
+				return nil, status.Errorf(codes.InvalidArgument, "configData line %d: quoted values and %%(key)s references are not allowed", n)
+			}
+			current[key] = value
 		}
 	}
 	return sections, scanner.Err()

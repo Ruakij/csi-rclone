@@ -26,6 +26,11 @@ func TestValidateOptions(t *testing.T) {
 		{"section key with dashes", "store", s3Config + "env-auth = true\n", nil, false},
 		{"config without section", "store", "type = s3\n", nil, false},
 		{"malformed config line", "store", s3Config + "garbage\n", nil, false},
+		// rclone reads type = local from this one, as it matches keys case-sensitively
+		{"upper case key", "x", "[x]\ntype = local\nTYPE = s3\n", nil, false},
+		{"backquoted value", "store", s3Config + "region = `x`\n", nil, false},
+		{"triple quoted value", "store", s3Config + "region = \"\"\"x\"\"\"\n", nil, false},
+		{"value reference", "store", s3Config + "region = %(provider)s\n", nil, false},
 		{"crypt over local path", "c", "[c]\ntype = crypt\nremote = /etc\n", nil, false},
 		{"crypt over connection string", "crypt", "", map[string]string{"crypt-remote": ":s3,env_auth=true:bucket"}, false},
 		{"crypt over unknown remote", "crypt", "", map[string]string{"crypt-remote": "nope:bucket"}, false},
@@ -43,7 +48,7 @@ func TestValidateOptions(t *testing.T) {
 		{"local option", "s3", "", map[string]string{"local-no-check-updated": "true"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateOptions(tc.remote, tc.configData, tc.flags)
+			_, err := validateOptions(tc.remote, tc.configData, tc.flags)
 			if (err == nil) != tc.ok {
 				t.Errorf("validateOptions() = %v, want ok %v", err, tc.ok)
 			}
@@ -55,13 +60,13 @@ func TestValidateOptionsSettings(t *testing.T) {
 	t.Cleanup(func() { UnrestrictedOptions, AllowedBackends, AllowedEndpoints = false, nil, nil })
 
 	UnrestrictedOptions = true
-	if err := validateOptions("local", "", map[string]string{"log-file": "/x"}); err != nil {
+	if _, err := validateOptions("local", "", map[string]string{"log-file": "/x"}); err != nil {
 		t.Errorf("unrestricted: %v", err)
 	}
 	UnrestrictedOptions = false
 
 	AllowedBackends = []string{"gcs"}
-	if validateOptions("google cloud storage", "", nil) != nil || validateOptions("s3", "", nil) == nil {
+	if valid("google cloud storage", nil) != nil || valid("s3", nil) == nil {
 		t.Error("allowed backends not applied")
 	}
 	AllowedBackends = nil
@@ -75,15 +80,20 @@ func TestValidateOptionsSettings(t *testing.T) {
 		"http://storage.example.com":     false,
 		"evilstorage.example.com":        false,
 	} {
-		err := validateOptions("s3", "", map[string]string{"s3-endpoint": value})
+		err := valid("s3", map[string]string{"s3-endpoint": value})
 		if (err == nil) != ok {
 			t.Errorf("endpoint %q: %v, want ok %v", value, err, ok)
 		}
 	}
-	if validateOptions("sftp", "", map[string]string{"sftp-host": "10.0.0.1"}) == nil {
+	if valid("sftp", map[string]string{"sftp-host": "10.0.0.1"}) == nil {
 		t.Error("sftp host not checked")
 	}
-	if validateOptions("onedrive", "", map[string]string{"onedrive-tenant-url": "https://10.0.0.1/_api"}) == nil {
+	if valid("onedrive", map[string]string{"onedrive-tenant-url": "https://10.0.0.1/_api"}) == nil {
 		t.Error("onedrive tenant_url not checked")
 	}
+}
+
+func valid(remote string, flags map[string]string) error {
+	_, err := validateOptions(remote, "", flags)
+	return err
 }

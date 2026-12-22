@@ -67,12 +67,12 @@ func (ns *nodeServer) NodeStageVolume(ctx context.Context, req *csi.NodeStageVol
 	// Load default connection settings from secret
 	secret, _ := getSecret(ctx, "rclone-secret")
 
-	a := rcloneArgs{readOnly: isReadOnly(req.GetVolumeCapability())}
-	var e error
-	if a.remote, a.remotePath, a.configData, a.flags, e = extractFlags(req.GetVolumeContext(), secret); e != nil {
-		klog.Warningf("storage parameter error: %s", e)
-		return nil, e
+	a, err := extractFlags(req.GetVolumeContext(), secret)
+	if err != nil {
+		klog.Warningf("storage parameter error: %s", err)
+		return nil, err
 	}
+	a.readOnly = isReadOnly(req.GetVolumeCapability())
 
 	// Rclone is mounted at the staging path, where tools such as csi-mount-healer look for it
 	// and kubelet refuses to unstage while the mount is also elsewhere. A mount of its own, since
@@ -117,6 +117,9 @@ type rcloneArgs struct {
 	remote, remotePath, configData string
 	flags                          map[string]string
 	readOnly                       bool
+	// configRemote tells that remote is a section of configData, not a backend type.
+	// It follows from the fields above, so mountID leaves it out.
+	configRemote bool
 }
 
 // mountID names the rclone mount of an ephemeral volume. With ReuseMounts, volumes with
@@ -186,7 +189,7 @@ func (m *mounts) mountRclone(ctx context.Context, id string, a rcloneArgs, mount
 	if err := m.detach(mountPoint); err != nil {
 		return status.Error(codes.Internal, err.Error())
 	}
-	e := m.mount(ctx, id, a.remote, a.remotePath, mountPoint, a.configData, a.flags, a.readOnly)
+	e := m.mount(ctx, id, mountPoint, a)
 	if e == nil {
 		return nil
 	}
@@ -236,9 +239,8 @@ func ephemeralArgs(req *csi.NodePublishVolumeRequest) (rcloneArgs, error) {
 			secret.Data[k] = []byte(v)
 		}
 	}
-	a := rcloneArgs{readOnly: isReadOnly(req.GetVolumeCapability())}
-	var err error
-	a.remote, a.remotePath, a.configData, a.flags, err = extractFlags(req.GetVolumeContext(), secret)
+	a, err := extractFlags(req.GetVolumeContext(), secret)
+	a.readOnly = isReadOnly(req.GetVolumeCapability())
 	return a, err
 }
 
@@ -354,7 +356,7 @@ func isReadOnly(capability *csi.VolumeCapability) bool {
 	return readOnly
 }
 
-func extractFlags(volumeContext map[string]string, secret *v1.Secret) (string, string, string, map[string]string, error) {
+func extractFlags(volumeContext map[string]string, secret *v1.Secret) (rcloneArgs, error) {
 
 	// Empty argument list
 	flags := make(map[string]string)
@@ -378,7 +380,7 @@ func extractFlags(volumeContext map[string]string, secret *v1.Secret) (string, s
 	}
 
 	if e := validateFlags(flags); e != nil {
-		return "", "", "", flags, e
+		return rcloneArgs{}, e
 	}
 
 	remote := flags["remote"]
@@ -397,11 +399,12 @@ func extractFlags(volumeContext map[string]string, secret *v1.Secret) (string, s
 	delete(flags, "remote")
 	delete(flags, "remotePath")
 
-	if e := validateOptions(remote, configData, flags); e != nil {
-		return "", "", "", flags, e
+	configRemote, e := validateOptions(remote, configData, flags)
+	if e != nil {
+		return rcloneArgs{}, e
 	}
 
-	return remote, remotePath, configData, flags, nil
+	return rcloneArgs{remote: remote, remotePath: remotePath, configData: configData, flags: flags, configRemote: configRemote}, nil
 }
 
 func validateFlags(flags map[string]string) error {

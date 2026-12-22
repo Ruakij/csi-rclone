@@ -208,6 +208,10 @@ files, run commands, reach local sockets or use the node's cloud identity. It al
 - `crypt` remotes wrapping a `configData` remote or `:type:path`, but no local path,
   connection string or other `crypt` remote.
 
+In `configData`, keys must be lower case, and values must not start with a backquote or
+`"""` or contain `%(key)s` references: rclone would read something else than what is
+checked.
+
 `options_gen.go` is generated for the rclone version in the image:
 `rclone config providers | go run ./hack/gen-options v1.76.0 > pkg/rclone/options_gen.go`.
 Review the diff after an rclone update.
