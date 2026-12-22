@@ -1,6 +1,6 @@
 // Command gen-options generates pkg/rclone/options_gen.go from `rclone config providers`.
 //
-//	rclone config providers | go run ./hack/gen-options v1.76.0 > pkg/rclone/options_gen.go
+//	rclone config providers | go run ./hack/gen-options v1.76.1 > pkg/rclone/options_gen.go
 //
 // Review the diff after an rclone update: options added to a backend are allowed unless deny matches them.
 package main
@@ -21,7 +21,9 @@ var backends = []string{"s3", "google cloud storage", "azureblob", "b2", "swift"
 var deny = regexp.MustCompile(`_file$|_path$|command|^ssh$|^server_command$|^set_env$|^path_override$|^copy_is_hardlink$` +
 	`|^key_use_agent$|^unix_socket$|_proxy$|^use_emulator$` +
 	`|^env_auth$|^use_msi$|^msi_|^use_az$|^profile$|^role_|^connection_string$` +
-	`|^sdk_log_mode$|^auth_url$|^token_url$|^sts_endpoint$|_iam_endpoint$`)
+	`|^sdk_log_mode$|^auth_url$|^token_url$|^sts_endpoint$|_iam_endpoint$` +
+	// ftp connects to the address the server names for data, instead of the checked host
+	`|^trust_pasv_ip$`)
 
 type provider struct {
 	Name    string

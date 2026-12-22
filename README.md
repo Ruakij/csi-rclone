@@ -213,7 +213,7 @@ In `configData`, keys must be lower case, and values must not start with a backq
 checked.
 
 `options_gen.go` is generated for the rclone version in the image:
-`rclone config providers | go run ./hack/gen-options v1.76.0 > pkg/rclone/options_gen.go`.
+`rclone config providers | go run ./hack/gen-options v1.76.1 > pkg/rclone/options_gen.go`.
 Review the diff after an rclone update.
 
 With `allowedEndpoints`, the `token_uri` of `service_account_credentials` must be Google's

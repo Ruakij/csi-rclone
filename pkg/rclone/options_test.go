@@ -44,6 +44,7 @@ func TestValidateOptions(t *testing.T) {
 		{"log file", "s3", "", map[string]string{"log-file": "/etc/cron.d/x"}, false},
 		{"password command", "s3", "", map[string]string{"password-command": "sh"}, false},
 		{"config env remote", "s3", "", map[string]string{"config-x-type": "local"}, false},
+		{"ftp trust pasv ip", "ftp", "", map[string]string{"ftp-trust-pasv-ip": "true"}, false},
 		{"sftp ssh", "sftp", "", map[string]string{"sftp-ssh": "sh -c id"}, false},
 		{"sftp key file", "sftp", "", map[string]string{"sftp-key-file": "/etc/shadow"}, false},
 		{"webdav unix socket", "webdav", "", map[string]string{"webdav-unix-socket": "/run/containerd/containerd.sock"}, false},

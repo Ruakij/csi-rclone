@@ -29,7 +29,7 @@ const (
 	ns       = "e2e"
 	image    = "csi-rclone"
 	busybox  = "busybox:1.37"
-	rclone   = "rclone/rclone:1.76.0"
+	rclone   = "rclone/rclone:1.76.1"
 	release  = "csi-rclone"
 	repoRoot = "../.."
 )
