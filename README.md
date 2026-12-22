@@ -216,6 +216,15 @@ checked.
 `rclone config providers | go run ./hack/gen-options v1.76.0 > pkg/rclone/options_gen.go`.
 Review the diff after an rclone update.
 
+With `allowedEndpoints`, the `token_uri` of `service_account_credentials` must be Google's
+own or a listed host, and `account` may only contain letters, digits, `_` and `-`, since
+`azureblob` builds its host name from it. An endpoint may only start with `http://`,
+`https://` or the host, both schemes in lower case, and `host` of `sftp` and `ftp` is a host
+name or IP address alone. A host with an IPv6 zone such as `%eth0` is rejected, since the
+zone is free text that would end in an allowed suffix. The `download_url` of `s3` needs a
+`/` after the host, such as `https://files.example.com/`, since `s3` appends the object key
+to it.
+
 ### Chart values
 
 The values that matter; [values.yaml](charts/csi-rclone/values.yaml) has the rest

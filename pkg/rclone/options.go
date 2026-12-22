@@ -2,6 +2,7 @@ package rclone
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/url"
@@ -63,6 +64,12 @@ var wrapperOptions = set("remote")
 
 var remoteName = regexp.MustCompile(`^[\w.+@-][\w.+@ -]*$`)
 
+// accountName keeps the account, which azureblob puts into its host name, from ending that name
+var accountName = regexp.MustCompile(`^[\w-]*$`)
+
+// hostName is a host that is not an IP address
+var hostName = regexp.MustCompile(`^[\p{L}\p{N}._-]+$`)
+
 // validateOptions rejects rclone options that could read or write local files, run
 // commands, reach local sockets or use the node's cloud identity. It also decides whether
 // remote names a remote of configData or a backend type, and mount() takes that decision
@@ -87,6 +94,14 @@ func validateOptions(remote, configData string, flags map[string]string) (config
 			}
 			if err := validateOption(schema, strings.ReplaceAll(key, "-", "_"), value, sections); err != nil {
 				return false, status.Errorf(codes.InvalidArgument, "configData remote [%s]: %v", name, err)
+			}
+		}
+		// The type of [a] can read download_url in another way than the type of [a.b], which inherits it
+		if _, own := section["download_url"]; !own && schema.prefix == "s3" {
+			if value, ok := inherited(sections, name, "download_url"); ok {
+				if err := validateOption(schema, "download_url", value, sections); err != nil {
+					return false, status.Errorf(codes.InvalidArgument, "configData remote [%s]: %v", name, err)
+				}
 			}
 		}
 	}
@@ -126,6 +141,18 @@ func validateFlag(key, value string, sections map[string]map[string]string) erro
 	return fmt.Errorf("rclone option %q is not allowed", key)
 }
 
+// inherited returns the value that rclone takes for a key missing in the section name: [a.b]
+// inherits [a].
+func inherited(sections map[string]map[string]string, name, key string) (string, bool) {
+	for i := strings.LastIndex(name, "."); i >= 0; i = strings.LastIndex(name, ".") {
+		name = name[:i]
+		if value, ok := sections[name][key]; ok {
+			return value, true
+		}
+	}
+	return "", false
+}
+
 func validateOption(schema backendSchema, option, value string, sections map[string]map[string]string) error {
 	if !schema.options[option] {
 		return fmt.Errorf("option %q is not allowed", option)
@@ -134,9 +161,41 @@ func validateOption(schema backendSchema, option, value string, sections map[str
 		return validateWrappedRemote(value, sections)
 	}
 	if endpointOptions[option] {
+		// s3 appends the object key to download_url as it is, so a key could continue a host that no / ends
+		if schema.prefix == "s3" && option == "download_url" && len(AllowedEndpoints) > 0 &&
+			!strings.ContainsAny(strings.TrimPrefix(strings.TrimPrefix(value, "http://"), "https://"), "/?#") {
+			return fmt.Errorf("download_url needs a / after the host with --allowed-endpoints")
+		}
 		return validateEndpoint(option, value)
 	}
+	if option == "service_account_credentials" {
+		return validateTokenURI(value)
+	}
+	// Checked for every backend, since [a.b] inherits the account of [a]
+	if option == "account" && len(AllowedEndpoints) > 0 && !accountName.MatchString(value) {
+		return fmt.Errorf("account may only contain letters, digits, _ and - with --allowed-endpoints")
+	}
 	return nil
+}
+
+// validateTokenURI checks where rclone signs in with a service account key. Google's own
+// token URIs, which its key files contain, need no entry in --allowed-endpoints.
+func validateTokenURI(credentials string) error {
+	if len(AllowedEndpoints) == 0 || credentials == "" {
+		return nil
+	}
+	// rclone decodes the key with encoding/json as well, so both find the same field
+	var key struct {
+		TokenURI string `json:"token_uri"`
+	}
+	if err := json.Unmarshal([]byte(credentials), &key); err != nil {
+		return fmt.Errorf("service_account_credentials is not a JSON key: %w", err)
+	}
+	switch key.TokenURI {
+	case "", "https://oauth2.googleapis.com/token", "https://accounts.google.com/o/oauth2/token":
+		return nil
+	}
+	return validateEndpoint("token_uri", key.TokenURI)
 }
 
 // validateWrappedRemote accepts "name:path" of a configData remote or ":type:path".
@@ -174,10 +233,30 @@ func validateEndpoint(option, value string) error {
 		return nil
 	}
 	host := value
-	if u, err := url.Parse(value); err == nil && u.Host != "" {
+	switch {
+	case option == "host":
+		// sftp and ftp dial it as it is, without reading it as a URL
+		host = strings.TrimSuffix(strings.TrimPrefix(value, "["), "]")
+		if net.ParseIP(host) == nil && !hostName.MatchString(host) {
+			return fmt.Errorf("%s %q is not a host name or IP address", option, value)
+		}
+	case net.ParseIP(value) == nil:
+		// Without a scheme, url.Parse would take the host for part of a path. s3 prepends
+		// https:// to what does not start with http, while url.Parse takes anything before ://
+		// for a scheme.
+		if !strings.HasPrefix(value, "http://") && !strings.HasPrefix(value, "https://") {
+			value = "//" + value
+		}
+		u, err := url.Parse(value)
+		if err != nil {
+			return fmt.Errorf("%s is not a URL or host", option)
+		}
 		host = u.Hostname()
-	} else if h, _, err := net.SplitHostPort(value); err == nil {
-		host = h
+	}
+	// A zone can be any text: rclone connects to the address before the %, while the suffix
+	// would be what is compared with the allowed entries
+	if strings.Contains(host, "%") {
+		return fmt.Errorf("%s must not have an IPv6 zone", option)
 	}
 	host = strings.ToLower(host)
 	for _, allowed := range AllowedEndpoints {
