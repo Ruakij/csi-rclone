@@ -17,6 +17,8 @@ import (
 
 	"github.com/Ruakij/go-csi-fuse-supervisor/pkg/state"
 	"github.com/Ruakij/go-csi-fuse-supervisor/pkg/supervisor"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"k8s.io/klog/v2"
 )
 
@@ -132,6 +134,9 @@ func loadStates() []volumeState {
 
 // mount starts rclone for a volume at mountPoint.
 func (m *mounts) mount(ctx context.Context, volumeID, mountPoint string, a rcloneArgs) error {
+	if err := m.checkExited(volumeID); err != nil {
+		return err
+	}
 	dir := volumeDir(volumeID)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -215,6 +220,15 @@ func (m *mounts) mount(ctx context.Context, volumeID, mountPoint string, a rclon
 
 const mountWaitTimeout = time.Minute
 
+// checkExited fails while an earlier rclone of the mount id runs: it reads and writes the
+// cache and rclone.conf that a new one takes over.
+func (m *mounts) checkExited(id string) error {
+	if pid := m.sup.PID(id); pid != 0 {
+		return status.Errorf(codes.Unavailable, "an earlier rclone of volume %s still runs (pid %d), try again once it has exited", id, pid)
+	}
+	return nil
+}
+
 // startRclone returns once rclone serves the mount point, and records in st which driver started it when.
 func (m *mounts) startRclone(ctx context.Context, st *volumeState) error {
 	logFile := filepath.Join(volumeDir(st.VolumeID), "rclone.log")
@@ -225,6 +239,10 @@ func (m *mounts) startRclone(ctx context.Context, st *volumeState) error {
 
 	// Left over if rclone was killed
 	_ = os.Remove(rcSocket(st.VolumeID))
+
+	if err := setAside(volumeDir(st.VolumeID)); err != nil {
+		return fmt.Errorf("setting aside cached files that rclone would delete or upload in part: %w", err)
+	}
 
 	klog.V(4).Infof("executing rclone %v", st.Args)
 	cmd := exec.Command("rclone", st.Args...)

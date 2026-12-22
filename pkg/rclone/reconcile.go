@@ -147,7 +147,7 @@ func (m *mounts) reconcile(ctx context.Context, volumeID string, first bool) {
 		// Kubelet removed the staging path rclone is mounted at, the volume is gone
 		klog.Infof("removing state of volume %s, %s is gone", volumeID, st.StagingPath)
 		m.stopScope(ctx, volumeID)
-		if err := os.RemoveAll(volumeDir(volumeID)); err != nil {
+		if err := removeVolumeDir(volumeID); err != nil {
 			klog.Errorf("removing state of volume %s: %v", volumeID, err)
 		}
 		return
@@ -196,6 +196,10 @@ func (m *mounts) remount(ctx context.Context, st *volumeState) error {
 		return err
 	}
 	if err := m.scopes.Stop(ctx, st.VolumeID); err != nil {
+		return err
+	}
+	// Without a scope, nothing has stopped the old rclone
+	if err := m.checkExited(st.VolumeID); err != nil {
 		return err
 	}
 	return m.startRclone(ctx, st)

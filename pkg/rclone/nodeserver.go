@@ -175,6 +175,9 @@ func (m *mounts) ensureLive(ctx context.Context, st *volumeState) error {
 	}
 	klog.Infof("rclone for volume %s is not running, remounting %s", st.VolumeID, st.StagingPath)
 	if err := m.remount(ctx, st); err != nil {
+		if _, ok := status.FromError(err); ok {
+			return err
+		}
 		return status.Error(codes.Internal, err.Error())
 	}
 	st.Mounted = true
@@ -192,6 +195,9 @@ func (m *mounts) mountRclone(ctx context.Context, id string, a rcloneArgs, mount
 	e := m.mount(ctx, id, mountPoint, a)
 	if e == nil {
 		return nil
+	}
+	if _, ok := status.FromError(e); ok {
+		return e
 	}
 	if os.IsPermission(e) {
 		return status.Error(codes.PermissionDenied, e.Error())
@@ -225,7 +231,7 @@ func (m *mounts) unmount(ctx context.Context, id, mountPoint string) error {
 			return err
 		}
 	}
-	return os.RemoveAll(volumeDir(id))
+	return removeVolumeDir(id)
 }
 
 // ephemeralArgs builds the rclone arguments of an ephemeral volume. Pod creators define

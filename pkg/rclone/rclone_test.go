@@ -1,22 +1,28 @@
 package rclone
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Ruakij/go-csi-fuse-supervisor/pkg/scope"
 	"github.com/Ruakij/go-csi-fuse-supervisor/pkg/supervisor"
+	"github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"k8s.io/klog/v2"
 )
 
 // inContainer keeps rclone in the process of the test, which has no host systemd.
@@ -305,5 +311,300 @@ func TestMountUsesTheValidatedRemote(t *testing.T) {
 		if args := strings.Fields(string(started)); err != nil || len(args) < 2 || args[1] != tc.want {
 			t.Errorf("remote %q with %q started rclone %v (%v), want remote %q", tc.remote, tc.configData, args, mountErr, tc.want)
 		}
+	}
+}
+
+// A killed rclone leaves writes it did not upload in its cache, which the next rclone of the
+// volume uploads, whether kubelet unstages the volume or removes its staging path.
+func TestRemovedVolumeKeepsPendingWrites(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("unmounting needs Linux")
+	}
+	remove := map[string]func(*testing.T, *mounts, volumeState){
+		"unstage": func(t *testing.T, m *mounts, st volumeState) {
+			ns := &nodeServer{mounts: m}
+			req := &csi.NodeUnstageVolumeRequest{VolumeId: st.VolumeID, StagingTargetPath: st.StagingPath}
+			if _, err := ns.NodeUnstageVolume(t.Context(), req); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"staging path gone": func(t *testing.T, m *mounts, st volumeState) {
+			if err := os.Remove(st.StagingPath); err != nil {
+				t.Fatal(err)
+			}
+			m.reconcile(t.Context(), st.VolumeID, false)
+		},
+	}
+	for how, removeVolume := range remove {
+		for _, tc := range []struct {
+			name  string
+			cache map[string]string
+			kept  bool
+		}{
+			{"dirty", map[string]string{"vfsMeta/s3/file": `{"Dirty":true}`}, true},
+			{"cut off", map[string]string{"vfsMeta/s3/file": `{"Dir`}, true},
+			{"no metadata", map[string]string{"vfs/s3/file": "data"}, true},
+			{"set aside", map[string]string{"orphaned/time/s3/file": "data"}, true},
+			{"uploaded", map[string]string{"vfs/s3/file": "data", "vfsMeta/s3/file": `{"Dirty":false}`}, false},
+		} {
+			t.Run(how+", "+tc.name, func(t *testing.T) {
+				StateDir = t.TempDir()
+				staging := t.TempDir()
+				st := volumeState{VolumeID: "pv", StagingPath: staging, Mounted: true, Users: map[string]struct{}{staging: {}}}
+				files := map[string]string{filepath.Join(volumeDir("pv"), "rclone.conf"): "[s3]"}
+				for name, data := range tc.cache {
+					files[filepath.Join(volumeDir("pv"), "cache", name)] = data
+				}
+				writeFiles(t, files)
+				if err := saveState(st); err != nil {
+					t.Fatal(err)
+				}
+
+				removeVolume(t, newTestMounts(t), st)
+
+				if _, err := loadState("pv"); err == nil {
+					t.Error("state is left")
+				}
+				for path := range files {
+					if _, err := os.Stat(path); (err == nil) != tc.kept {
+						t.Errorf("%s: %v, want kept %v", path, err, tc.kept)
+					}
+				}
+			})
+		}
+	}
+}
+
+func writeFiles(t *testing.T, files map[string]string) {
+	t.Helper()
+	for path, data := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// rclone deletes cached data without readable metadata at its start, and it may be the only
+// copy of a write.
+func TestStartSetsAsideUnreadableCache(t *testing.T) {
+	StateDir = t.TempDir()
+	marker := fakeRclone(t)
+	m := newTestMounts(t)
+	cache := filepath.Join(volumeDir("pv"), "cache")
+	start := func() {
+		t.Helper()
+		err := m.startRclone(t.Context(), &volumeState{VolumeID: "pv", StagingPath: t.TempDir()})
+		if _, serr := os.Stat(marker); err == nil || serr != nil {
+			t.Fatalf("startRclone() = %v, want a failed rclone (%v)", err, serr)
+		}
+	}
+	// About as long as a path may be
+	limit := 4095
+	if runtime.GOOS == "darwin" {
+		// Less the /private that /var links to
+		limit = 1000
+	}
+	long := filepath.Join(cache, "vfs/s3")
+	for len(long) < limit-250 {
+		long = filepath.Join(long, strings.Repeat("d", 200))
+	}
+	long = filepath.Join(long, strings.Repeat("f", limit-len(long)-1))
+	full := `"ModTime":"2026-12-22T23:46:20.372966979Z","ATime":"2026-12-22T23:46:20Z","Size":5,"Rs":[{"Pos":0,"Size":5}],"Fingerprint":"5"`
+	writeFiles(t, map[string]string{
+		filepath.Join(cache, "vfs/s3/no meta"):         "first",
+		filepath.Join(cache, "vfs/s3/dir/cut off"):     "cut off",
+		filepath.Join(cache, "vfsMeta/s3/dir/cut off"): `{"Dir`,
+		filepath.Join(cache, "vfs/s3/wrong type"):      "wrong type",
+		filepath.Join(cache, "vfsMeta/s3/wrong type"):  `{"Size":8,"Fingerprint":5,"Dirty":true}`,
+		filepath.Join(cache, "vfs/s3/linked"):          "linked",
+		long:                                           "long",
+		filepath.Join(cache, "vfs/s3/dirty"):           "dirty",
+		filepath.Join(cache, "vfsMeta/s3/dirty"):       "{" + full + `,"Dirty":true}`,
+		filepath.Join(cache, "vfs/s3/clean"):           "clean",
+		filepath.Join(cache, "vfsMeta/s3/clean"):       "{" + full + `,"Dirty":false}`,
+	})
+	if err := os.Symlink("dirty", filepath.Join(cache, "vfsMeta/s3/linked")); err != nil {
+		t.Fatal(err)
+	}
+	closedAt(t, filepath.Join(cache, "vfs/s3/dirty"), "2026-12-22T23:46:20.372966979Z")
+	// The warning has to say that copying a set aside file back can destroy the remote one
+	restore := klog.CaptureState()
+	var log bytes.Buffer
+	klog.LogToStderr(false)
+	klog.SetOutput(&log)
+	start()
+	restore.Restore()
+	if want := "compare each with the remote file before copying anything"; !strings.Contains(log.String(), want) {
+		t.Errorf("log %q, want %q", &log, want)
+	}
+	writeFiles(t, map[string]string{filepath.Join(cache, "vfs/s3/no meta"): "second"})
+	start()
+
+	// The path a set aside file had, and its content
+	got := map[string]string{}
+	paths, err := filepath.Glob(filepath.Join(cache, "orphaned", "*", "*.path"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		name, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(strings.TrimSuffix(path, ".path"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[string(data)] = strings.TrimSuffix(string(name), "\n")
+	}
+	longName, err := filepath.Rel(filepath.Join(cache, "vfs"), long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"first": "s3/no meta", "second": "s3/no meta", "cut off": "s3/dir/cut off",
+		"wrong type": "s3/wrong type", "linked": "s3/linked", "long": longName}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("set aside %q, want %q", got, want)
+	}
+	for _, name := range []string{"dirty", "clean"} {
+		if data, err := os.ReadFile(filepath.Join(cache, "vfs/s3", name)); string(data) != name {
+			t.Errorf("%s: %q, %v", name, data, err)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(cache, "orphaned")); err != nil || fi.Mode().Perm() != 0700 {
+		t.Errorf("orphaned: %v, %v", fi, err)
+	}
+}
+
+// closedAt gives the cached file at path the time rclone sets when it closes it.
+func closedAt(t *testing.T, path, modTime string) {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339Nano, modTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// rclone fetches what it lacks from the remote over a dirty file, then uploads it.
+func TestStartSetsAsideIncompleteCache(t *testing.T) {
+	StateDir = t.TempDir()
+	fakeRclone(t)
+	m := newTestMounts(t)
+	cache := filepath.Join(volumeDir("pv"), "cache")
+	const saved = "2026-12-22T23:46:20.372966979Z"
+	// Each cached file has 10 bytes
+	files := map[string]struct {
+		size   int
+		open   bool // changed after the metadata was saved
+		upload bool
+	}{
+		"closed":              {10, false, true},
+		"shorter than closed": {20, false, false}, // the end lost in a node crash
+		"longer than closed":  {5, false, false},
+		"open":                {10, true, false},
+	}
+	want := []string{}
+	for name, f := range files {
+		data := filepath.Join(cache, "vfs/s3", name)
+		writeFiles(t, map[string]string{
+			data:                                     "0123456789",
+			filepath.Join(cache, "vfsMeta/s3", name): fmt.Sprintf(`{"ModTime":%q,"Size":%d,"Rs":[{"Pos":0,"Size":%[2]d}],"Dirty":true}`, saved, f.size),
+		})
+		if !f.open {
+			closedAt(t, data, saved)
+		}
+		if !f.upload {
+			want = append(want, "s3/"+name+"\n")
+		}
+	}
+	if err := m.startRclone(t.Context(), &volumeState{VolumeID: "pv", StagingPath: t.TempDir()}); err == nil {
+		t.Fatal("want a failed rclone")
+	}
+
+	got := []string{}
+	paths, err := filepath.Glob(filepath.Join(cache, "orphaned", "*", "*.path"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		name, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, string(name))
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("set aside %q, want %q", got, want)
+	}
+}
+
+// Two rclones on one cache would set aside, upload or delete what the other one writes.
+func TestStageWaitsForEarlierRclone(t *testing.T) {
+	a := rcloneArgs{remote: "s3", configData: "[s3]\ntype = s3\n", configRemote: true}
+	for name, setup := range map[string]func(*testing.T) (volumeState, func(*mounts) error){
+		"new mount": func(t *testing.T) (volumeState, func(*mounts) error) {
+			if runtime.GOOS != "linux" {
+				t.Skip("mounting needs Linux")
+			}
+			StateDir = t.TempDir()
+			st := volumeState{VolumeID: "pv", StagingPath: t.TempDir()}
+			return st, func(m *mounts) error { return m.mountRclone(t.Context(), st.VolumeID, a, st.StagingPath) }
+		},
+		"remount": func(t *testing.T) (volumeState, func(*mounts) error) {
+			st := deadMountState(t)
+			// As a plugin restart during a mount leaves it, so that the running rclone does not
+			// count as one that serves the mount
+			st.Mounted = false
+			if err := saveState(st); err != nil {
+				t.Fatal(err)
+			}
+			return st, func(m *mounts) error { return m.ensureLive(t.Context(), &st) }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, stage := setup(t)
+			marker := fakeRclone(t)
+			m := newTestMounts(t)
+			// Stands for an rclone that has not exited yet
+			d, err := m.sup.Start(t.Context(), st.VolumeID, exec.Command("sleep", "60"), t.TempDir(),
+				supervisor.StartOptions{Ready: func(string) bool { return true }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			kill := func() {
+				_ = syscall.Kill(d.Pid(), syscall.SIGKILL)
+				<-d.Exited()
+			}
+			t.Cleanup(kill)
+			config := filepath.Join(volumeDir(st.VolumeID), "rclone.conf")
+			data := filepath.Join(volumeDir(st.VolumeID), "cache", "vfs", "s3", "file")
+			writeFiles(t, map[string]string{config: "old", data: "data"})
+
+			if err := stage(m); status.Code(err) != codes.Unavailable {
+				t.Errorf("stage with a running rclone: %v, want Unavailable", err)
+			}
+			if _, err := os.Stat(marker); !os.IsNotExist(err) {
+				t.Errorf("a second rclone was started: %v", err)
+			}
+			for path, want := range map[string]string{config: "old", data: "data"} {
+				if got, err := os.ReadFile(path); string(got) != want {
+					t.Errorf("%s: %q, %v", path, got, err)
+				}
+			}
+
+			kill()
+			_ = stage(m)
+			if _, err := os.Stat(marker); err != nil {
+				t.Errorf("rclone not started after the earlier one exited: %v", err)
+			}
+		})
 	}
 }

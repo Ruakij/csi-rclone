@@ -276,6 +276,48 @@ companion: it unstages and stages the volume and publishes it to each pod again.
 `NodePublishVolume` fails with `FailedPrecondition` for a staged volume that is not
 mounted, so a new pod waits until the volume is staged again.
 
+Writes that rclone had not uploaded when it died stay in its VFS cache. Unmounting such a
+volume keeps `/var/lib/csi-rclone/<hash>` with `rclone.conf`, which holds the credentials
+of `configData`, and the whole cache, files that are uploaded or only read included: one
+pending file is enough. The next rclone of the volume uploads the files that rclone had
+closed, not those it had open, see below. That is the same
+PersistentVolume on the same node, or an ephemeral volume with the same `reuseMounts`
+arguments. The directory does not expire: if no such volume returns, it stays until
+removed by hand.
+
+rclone finishes a close after `close()` has returned. A write closed right before a crash or
+an unstage can therefore still be pending on the node, and is uploaded or set aside when the
+volume is staged there again.
+
+rclone records the size of a cached file, its modification time and which parts the cache
+holds when it closes the file. It fetches the other parts from the remote over the cached
+file before the upload, so a file that was open and changed when rclone died would reach the
+remote as a mix of old and new content. A file is therefore uploaded only if its cached data
+still has the recorded size and time. A file that was open and changed does not, unless the
+application set its time after the last write. It is left out even if the changes to it are
+complete: an application that keeps a file open, to append to a log say, gets none of the
+changes rclone had not uploaded onto the remote. Nor is a file uploaded whose metadata is
+missing or unreadable, as a node crash can leave it, or whose modification time the file
+system of the node cannot hold, the year 1601 for example.
+
+Before rclone starts, the driver moves these files to
+`/var/lib/csi-rclone/<hash>/cache/orphaned/<time>-<number>/<n>`, writes the path each had
+below `cache/vfs`, which is the remote and the path there, to `<n>.path` beside it, and logs
+a warning with their number and the directory. Such a file may be incomplete: cut short, or
+with NUL bytes where rclone had not fetched the data. It may also be nothing but a copy
+of what was read, possibly older than the remote file. Copying it over the remote file can
+destroy that file, so compare the two first and take over only what is known to be a lost
+write. The files keep `/var/lib/csi-rclone/<hash>` like any pending write, for ever unless
+removed by hand.
+
+While an rclone of a volume still runs, staging it again fails with `Unavailable`, so that
+two never share a cache. With `daemonLifetime` `in-container`, unmounting does not stop
+rclone: it exits once no process holds the unmounted volume open. One that hangs blocks the
+volume until the node plugin restarts. With host systemd, unmounting stops the scope of
+rclone, which kills it. Should it run on nonetheless, a restart of the node plugin does not
+help, since the scope outlives the plugin: the process named in the error has to be killed by
+hand on the node.
+
 A running rclone is never stopped or replaced, since the copies of its mount in the
 containers live and die with it. If its mount does not answer or is not mounted, the
 node plugin logs `leaving it alone` and staging and publishing the volume fail
