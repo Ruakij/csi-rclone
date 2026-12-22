@@ -608,3 +608,42 @@ func TestStageWaitsForEarlierRclone(t *testing.T) {
 		})
 	}
 }
+
+// Without state, no unstage or reconcile finds the volume again to remove its credentials.
+func TestFailedMountRemovesConfig(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("mounting needs Linux")
+	}
+	// Each prepares a failure and returns the mount point
+	for name, prepare := range map[string]func(*testing.T) string{
+		"rclone": func(t *testing.T) string { return filepath.Join(t.TempDir(), "mnt") },
+		"mount point": func(t *testing.T) string {
+			file := filepath.Join(t.TempDir(), "file")
+			writeFiles(t, map[string]string{file: ""})
+			return filepath.Join(file, "mnt")
+		},
+		"state": func(t *testing.T) string {
+			if err := os.MkdirAll(statePath("pv"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(t.TempDir(), "mnt")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			StateDir = t.TempDir()
+			marker := fakeRclone(t)
+			m := newTestMounts(t)
+
+			err := m.mount(t.Context(), "pv", prepare(t), rcloneArgs{remote: "s3", configData: "[s3]\ntype = s3\n", configRemote: true})
+			if err == nil {
+				t.Fatal("mounted")
+			}
+			if _, err := os.Stat(marker); (err == nil) != (name == "rclone") {
+				t.Fatalf("rclone started: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(volumeDir("pv"), "rclone.conf")); !os.IsNotExist(err) {
+				t.Errorf("rclone.conf is left: %v", err)
+			}
+		})
+	}
+}

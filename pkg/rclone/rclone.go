@@ -178,6 +178,12 @@ func (m *mounts) mount(ctx context.Context, volumeID, mountPoint string, a rclon
 	// rclone writes refreshed tokens back into the config, so it stays until NodeUnstageVolume
 	if a.configData != "" {
 		configFile := filepath.Join(dir, "rclone.conf")
+		// Only the state of a running rclone leads to the removal of the credentials later
+		defer func() {
+			if !st.Mounted {
+				_ = os.Remove(configFile)
+			}
+		}()
 		if err := os.WriteFile(configFile, []byte(a.configData), 0600); err != nil {
 			return err
 		}
