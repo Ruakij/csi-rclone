@@ -7,6 +7,34 @@ entries:
       artifacthub.io/operator: "false"
       artifacthub.io/prerelease: "false"
     apiVersion: v2
+    appVersion: 4.3.4
+    created: "2026-12-23T13:11:30.139364133Z"
+    description: CSI driver mounting rclone remotes as Kubernetes volumes
+    digest: 5edc810221fba708da3f788cd4e81445b57d6e7209eb9236474f231f864f4da0
+    home: https://github.com/Ruakij/csi-rclone
+    keywords:
+    - csi
+    - storage
+    - rclone
+    - fuse
+    - s3
+    kubeVersion: '>=1.25.0-0'
+    maintainers:
+    - name: Ruakij
+      url: https://github.com/Ruakij
+    name: csi-rclone
+    sources:
+    - https://github.com/Ruakij/csi-rclone
+    type: application
+    urls:
+    - https://github.com/Ruakij/csi-rclone/releases/download/v4.3.4/csi-rclone-4.3.4.tgz
+    version: 4.3.4
+  - annotations:
+      artifacthub.io/category: storage
+      artifacthub.io/license: Apache-2.0
+      artifacthub.io/operator: "false"
+      artifacthub.io/prerelease: "false"
+    apiVersion: v2
     appVersion: 4.3.3
     created: "2026-12-15T12:54:32.349212435Z"
     description: CSI driver mounting rclone remotes as Kubernetes volumes
@@ -337,4 +365,4 @@ entries:
     urls:
     - https://github.com/Ruakij/csi-rclone/releases/download/v4.0.0/csi-rclone-4.0.0.tgz
     version: 4.0.0
-generated: "2026-12-15T12:54:32.348518756Z"
+generated: "2026-12-23T13:11:30.138416984Z"
